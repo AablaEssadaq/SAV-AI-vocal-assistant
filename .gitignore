@@ -1,0 +1,34 @@
+# Large model weights and binaries
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.zip
+*.h5
+*.joblib
+*.pkl
+
+# Directories containing models
+models/
+Sprint3/best_model_ar/
+Sprint3/best_model_en/
+Sprint3/best_model_fr/
+Sprint 4/results xlm-roberta/
+
+# Datasets and large CSVs
+*.csv
+*.xlsx
+
+# Environment and temporary files
+.env
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+desktop.ini
+
+# Build and local configs
+dist/
+build/
+.vscode/
+.idea/
