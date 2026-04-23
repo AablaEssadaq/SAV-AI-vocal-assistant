@@ -22,8 +22,8 @@ print("Initializing Hybrid Router...")
 router = HybridRouter()
 
 # Load Whisper model (STT)
-print("Loading Whisper STT model...")
-stt_model = whisper.load_model("base")
+print("Loading Whisper STT model (tiny)...")
+stt_model = whisper.load_model("tiny", device="cpu")
 
 # Temporary directory for audio files
 TEMP_DIR = "temp_audio"
