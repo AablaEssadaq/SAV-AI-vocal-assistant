@@ -101,14 +101,35 @@ for message in st.session_state.messages:
                 st.caption(f"Intention: {message['meta']['intent']} | Confiance: {message['meta']['score']:.2f}")
 
 # Zone d'entrée
-query = st.chat_input("Posez votre question ici (ex: J'ai un souci avec ma commande #123)...")
+st.markdown("### 🗣️ Parlez ou écrivez")
+col1, col2 = st.columns([0.8, 0.2])
+
+with col1:
+    query = st.chat_input("Posez votre question ici...")
+
+with col2:
+    audio_file = st.file_uploader("", type=["wav", "mp3", "m4a"], label_visibility="collapsed")
+
+# Gestion du texte issu de l'audio
+if audio_file:
+    with st.spinner("Transcription de votre voix..."):
+        try:
+            files = {"file": audio_file.getvalue()}
+            stt_res = requests.post("http://localhost:8000/stt", files={"file": (audio_file.name, audio_file.getvalue())})
+            if stt_res.status_code == 200:
+                query = stt_res.json().get("text", "")
+                st.info(f"Transcription : {query}")
+            else:
+                st.error("Erreur lors de la transcription audio.")
+        except Exception as e:
+            st.error(f"Erreur connexion STT : {e}")
 
 if query:
     # Affichage utilisateur
     st.markdown(f"<div class='user-query'>{query}</div>", unsafe_allow_html=True)
     st.session_state.messages.append({"role": "user", "content": query})
     
-    # Appel API
+    # Appel API Chat
     with st.spinner("L'IA réfléchit..."):
         try:
             response = requests.post("http://localhost:8000/chat", json={"text": query}, timeout=45)
@@ -120,6 +141,15 @@ if query:
                 intent = data.get("intent", "N/A")
                 score = data.get("confidence", 0.0)
                 ans_text = data.get("response", "Désolé, une erreur est survenue.")
+                
+                # Détection simple de langue pour le TTS
+                def get_lang(t):
+                    if any("\u0600" <= c <= "\u06FF" for c in t): return "ar"
+                    # Simple heuristic: English keywords
+                    if any(word in t.lower() for word in ["order", "shipping", "cancel", "thank"]): return "en"
+                    return "fr"
+                
+                lang = get_lang(query)
                 
                 # Badge de type
                 badge_class = "badge-deterministic" if "deterministic" in res_type else "badge-generative"
@@ -133,6 +163,15 @@ if query:
                 """
                 
                 st.markdown(full_response, unsafe_allow_html=True)
+                
+                # Vocalisation (TTS)
+                try:
+                    tts_res = requests.get(f"http://localhost:8000/tts?text={ans_text}&lang={lang}")
+                    if tts_res.status_code == 200:
+                        st.audio(tts_res.content, format="audio/mp3", autoplay=True)
+                except:
+                    pass
+
                 st.session_state.messages.append({
                     "role": "assistant", 
                     "content": full_response,
