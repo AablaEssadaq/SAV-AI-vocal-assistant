@@ -3,14 +3,20 @@ import json
 import pickle
 import torch
 import requests
+import re
+from openai import OpenAI
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
+from dotenv import load_dotenv
+
+# Load env variables at the top level
+load_dotenv()
 
 class HybridRouter:
     def __init__(self, model_path="models/xlmr_final", encoder_path="Sprint 4/results xlm-roberta/label_encoder.pkl", responses_path="responses.json"):
         print("Loading NLU Model...")
         self.tokenizer = AutoTokenizer.from_pretrained(model_path)
         self.model = AutoModelForSequenceClassification.from_pretrained(model_path)
-        self.device = torch.device("cpu") # Force CPU to avoid CUDA kernel incompatibility
+        self.device = torch.device("cpu")
         self.model.to(self.device).eval()
 
         print("Loading Label Encoder...")
@@ -22,32 +28,43 @@ class HybridRouter:
             self.responses = json.load(f)
 
         self.threshold = 0.60
-        self.ollama_url = "http://localhost:11434/api/generate"
-        self.ollama_model = "llama3"
+        
+        # Configuration API Groq (Ultra-rapide et gratuit)
+        self.api_key = os.getenv("GROQ_API_KEY")
+        self.client = OpenAI(
+            base_url="https://api.groq.com/openai/v1",
+            api_key=self.api_key
+        )
+        self.llm_model = "llama-3.3-70b-versatile"
 
-    def is_relevant_to_sav(self, query):
-        """Asks Ollama if the query is related to e-commerce support."""
-        print(f"Validating context relevance via Ollama...")
-        prompt = f"""Détermine si la requête suivante concerne le support client (SAV) d'un site e-commerce (commandes, factures, retours, livraisons, compte client).
-Réponds uniquement par OUI ou NON.
+    def analyze_query_context(self, query):
+        """Detects SAV relevance and language using Groq API with high precision."""
+        print(f"Analyzing context via Groq API...")
+        prompt = f"""You are a Customer Support Routing Expert. Analyze this user query:
+"{query}"
 
-Requête: "{query}"
-Réponse:"""
+Return a strict JSON object:
+{{
+  "is_sav": boolean,
+  "language": "fr" | "en" | "ar",
+  "reason": "short explanation"
+}}
+Rules:
+- is_sav: true if it's about orders, returns, support, or general help.
+- language: Detect the language of the query. Be very precise (fr, en, or ar).
+- If the query is off-topic (weather, general knowledge), set is_sav to false."""
         
         try:
-            response = requests.post(self.ollama_url, json={
-                "model": self.ollama_model,
-                "prompt": prompt,
-                "stream": False
-            }, timeout=30)
-            
-            if response.status_code == 200:
-                answer = response.json().get('response', "").strip().upper()
-                return "OUI" in answer
-            return True # Default to True if API fails to avoid blocking
+            response = self.client.chat.completions.create(
+                model=self.llm_model,
+                messages=[{"role": "user", "content": prompt}],
+                response_format={"type": "json_object"}
+            )
+            data = json.loads(response.choices[0].message.content)
+            return data
         except Exception as e:
-            print(f"Warning: Relevance check failed ({e}). Proceeding to NLU.")
-            return True
+            print(f"Warning: Context check failed ({e}).")
+            return {"is_sav": True, "language": "fr"} # Default fallback
 
     def predict_intent(self, text):
         inputs = self.tokenizer(text, return_tensors="pt", truncation=True, padding=True).to(self.device)
@@ -59,63 +76,130 @@ Réponse:"""
         intent = self.le.inverse_transform([predicted_idx.item()])[0]
         return intent, confidence.item()
 
-    def get_ollama_fallback(self, query):
-        print(f"Handling query via Ollama ({self.ollama_model})...")
-        prompt = f"""Tu es un assistant SAV intelligent. 
-Réponds de manière professionnelle et courtoise. 
-SI LA QUESTION EST HORS-SUJET (ex: météo, culture), réponds poliment que tu es là pour aider avec les commandes et le SAV.
-RÉPONDS IMPÉRATIVEMENT DANS LA MÊME LANGUE QUE LE CLIENT (FR/EN/AR).
+    def get_llm_fallback(self, query, lang="fr"):
+        print(f"Handling fallback via Groq API...")
+        prompt = f"""Tu es un assistant SAV intelligent, poli et professionnel. 
+RÉPONDS IMPÉRATIVEMENT EN {lang.upper()}.
+Si la question est hors-sujet, explique poliment que tu ne traites que le support client.
 
 Client: {query}
 Assistant:"""
         
         try:
-            response = requests.post(self.ollama_url, json={
-                "model": self.ollama_model,
-                "prompt": prompt,
-                "stream": False
-            }, timeout=30)
-            
-            if response.status_code == 200:
-                return response.json().get('response', "Désolé, je ne peux pas traiter votre requête.")
-            return f"Erreur Ollama: {response.status_code}"
+            response = self.client.chat.completions.create(
+                model=self.llm_model,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=300
+            )
+            return response.choices[0].message.content
         except Exception as e:
-            return f"Erreur connection Ollama: {str(e)}"
+            return f"Désolé, j'ai rencontré une erreur technique. ({str(e)})"
+
+    def translate_response(self, text, target_lang):
+        """Traduit une réponse prédéfinie vers la langue cible via Groq."""
+        if target_lang == "en":
+            return text
+            
+        print(f"Translating response to {target_lang}...")
+        prompt = f"""Traduis le message SAV suivant en {target_lang.upper()}. 
+Garde un ton professionnel. Ne change pas le sens.
+
+Message: {text}
+Traduction:"""
+        
+        try:
+            response = self.client.chat.completions.create(
+                model=self.llm_model,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=500
+            )
+            return response.choices[0].message.content
+        except:
+            return text
+
+    def clean_response(self, text):
+        """Remplace les variables {{ }} par des termes génériques plus propres."""
+        replacements = {
+            r"\{\{Order Number\}\}": "votre commande",
+            r"\{\{Refund Amount\}\}": "votre remboursement",
+            r"\{\{Delivery Date\}\}": "votre livraison",
+            r"\{\{Customer Name\}\}": "cher client",
+            r"\{\{Order ID\}\}": "votre commande"
+        }
+        for pattern, replacement in replacements.items():
+            text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
+        return text
 
     def process_query(self, text):
-        # Step 1: Relevance Check (Gating)
-        if not self.is_relevant_to_sav(text):
-            print("Relevance check: NO (Out of Scope)")
-            # Route immediately to Ollama for out-of-scope reply
-            llm_response = self.get_ollama_fallback(text)
+        # Étape 1 : Analyse de contexte et langue
+        context = self.analyze_query_context(text)
+        lang = context.get("language", "fr")
+
+        if not context.get("is_sav", True):
+            print(f"Relevance check: NO (Out of Scope) - Lang: {lang}")
+            llm_response = self.get_llm_fallback(text, lang=lang)
             return {
                 "type": "generative_fallback (OOD)",
                 "intent": "out_of_scope",
                 "confidence": 0.0,
-                "response": llm_response
+                "response": llm_response,
+                "language": lang
             }
 
-        # Step 2: Intent Classification
+        # Étape 2 : Classification d'intention
         intent, score = self.predict_intent(text)
         print(f"Detected Intent: {intent} (Confidence: {score:.2f})")
 
         if score >= self.threshold:
-            # Deterministic Branch
-            response = self.responses.get(intent, "Désolé, je n'ai pas de réponse prédéfinie.")
+            # Branche "Intelligence Assistée" (Conformité Cahier des Charges : Raisonnement)
+            print(f"Generating intelligent response for intent: {intent}...")
+            
+            # On récupère la base de connaissance pour cette intention
+            kb_info = self.responses.get(intent, "Traiter la demande du client avec professionnalisme.")
+            
+            # On demande au LLM de raisonner et de répondre simplement
+            prompt = f"""Tu es un assistant SAV intelligent. 
+BASE DE CONNAISSANCE POUR CETTE INTENTION ({intent}) : "{kb_info}"
+
+REQUÊTE DU CLIENT : "{text}"
+LANGUE DE RÉPONSE : {lang.upper()}
+
+CONSIGNES :
+1. Analyse la requête du client avec soin.
+2. Utilise la base de connaissance pour donner une réponse CORRECTE et SIMPLE.
+3. Ne répète pas bêtement une phrase type. Sois naturel et aide RÉELLEMENT le client.
+4. Réponds UNIQUEMENT dans la langue du client.
+5. Sois concis.
+
+Assistant:"""
+            
+            try:
+                response = self.client.chat.completions.create(
+                    model=self.llm_model,
+                    messages=[{"role": "user", "content": prompt}],
+                    max_tokens=400
+                )
+                final_ans = response.choices[0].message.content
+            except:
+                # Fallback de secours si l'IA échoue
+                final_ans = self.clean_response(kb_info)
+
             return {
-                "type": "deterministic",
+                "type": "intelligent_deterministic",
                 "intent": intent,
                 "confidence": score,
-                "response": response
+                "response": final_ans,
+                "language": lang
             }
         else:
-            # Low confidence branch
-            llm_response = self.get_ollama_fallback(text)
+            # Branche Fallback LLM
+            llm_response = self.get_llm_fallback(text, lang=lang)
             return {
                 "type": "generative_fallback (Low Confidence)",
                 "intent": intent,
                 "confidence": score,
-                "response": llm_response
+                "response": llm_response,
+                "language": lang
             }
 
 if __name__ == "__main__":

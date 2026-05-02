@@ -9,6 +9,10 @@ import edge_tts
 import asyncio
 import uuid
 import shutil
+from dotenv import load_dotenv
+
+# Load environment variables (API Keys)
+load_dotenv()
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -21,9 +25,7 @@ app = FastAPI(
 print("Initializing Hybrid Router...")
 router = HybridRouter()
 
-# Load Whisper model (STT)
-print("Loading Whisper STT model (tiny)...")
-stt_model = whisper.load_model("tiny", device="cpu")
+# Whisper is now handled via Groq API in /stt for better performance
 
 # Temporary directory for audio files
 TEMP_DIR = "temp_audio"
@@ -55,16 +57,21 @@ async def chat(request: ChatRequest):
 
 @app.post("/stt")
 async def speech_to_text(file: UploadFile = File(...)):
-    """Convertit un fichier audio en texte via Whisper."""
+    """Convertit un fichier audio en texte via l'API Whisper de Groq (Rapide et sans FFmpeg local)."""
     temp_path = os.path.join(TEMP_DIR, f"{uuid.uuid4()}_{file.filename}")
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
     
     try:
-        print(f"Transcribing audio: {temp_path}")
-        result = stt_model.transcribe(temp_path)
-        return {"text": result["text"]}
+        print(f"Transcribing audio via Groq Cloud: {temp_path}")
+        with open(temp_path, "rb") as audio_file:
+            transcription = router.client.audio.transcriptions.create(
+                model="whisper-large-v3-turbo", 
+                file=audio_file
+            )
+        return {"text": transcription.text}
     except Exception as e:
+        print(f"Erreur STT Groq: {e}")
         raise HTTPException(status_code=500, detail=f"Erreur STT: {str(e)}")
     finally:
         if os.path.exists(temp_path):

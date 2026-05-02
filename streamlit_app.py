@@ -2,6 +2,7 @@ import streamlit as st
 import requests
 import json
 import time
+from streamlit_mic_recorder import mic_recorder
 
 # --- CONFIGURATION DE LA PAGE ---
 st.set_page_config(
@@ -75,7 +76,9 @@ with st.sidebar:
     st.info("**Statut du Pipeline** : \n\n ✅ Données (Sprint 1)\n ✅ Baseline (Sprint 2)\n ✅ BERT/RoBERTa (Sprint 4)\n ✅ Hybride/Ollama (Sprint 5)\n 🚀 Interface (Sprint 6)")
     
     st.write("### Paramètres")
-    confidence_threshold = st.slider("Seuil de Confiance", 0.0, 1.0, 0.60)
+    # Confidence threshold fixé à 0.6 selon le cahier des charges
+    confidence_threshold = 0.60
+    st.write(f"Seuil de Confiance: **{confidence_threshold}**")
     
     if st.button("Réinitialiser la conversation"):
         st.session_state.messages = []
@@ -96,33 +99,35 @@ for message in st.session_state.messages:
         st.markdown(f"<div class='user-query'>{message['content']}</div>", unsafe_allow_html=True)
     else:
         with st.chat_message("assistant", avatar="🤖"):
-            st.markdown(message["content"])
+            st.markdown(message["content"], unsafe_allow_html=True)
             if "meta" in message:
                 st.caption(f"Intention: {message['meta']['intent']} | Confiance: {message['meta']['score']:.2f}")
 
-# Zone d'entrée
-st.markdown("### 🗣️ Parlez ou écrivez")
-col1, col2 = st.columns([0.8, 0.2])
+# Zone d'entrée Vocale UNIQUE (Conformité Cahier des Charges)
+st.markdown("<div style='text-align: center; margin-top: 50px;'>", unsafe_allow_html=True)
+st.write("## 🎙️ Appuyez pour parler à l'Assistant")
 
-with col1:
-    query = st.chat_input("Posez votre question ici...")
+# Le composant de micro (Seul moyen de communication autorisé)
+audio_data = mic_recorder(
+    start_prompt="Démarrer la communication vocale",
+    stop_prompt="Terminer et écouter la réponse",
+    key='recorder'
+)
+st.markdown("</div>", unsafe_allow_html=True)
 
-with col2:
-    audio_file = st.file_uploader("", type=["wav", "mp3", "m4a"], label_visibility="collapsed")
-
-# Gestion du texte issu de l'audio
-if audio_file:
-    with st.spinner("Transcription de votre voix..."):
+# Gestion de l'audio venant du MICRO DIRECT
+query = None
+if audio_data:
+    with st.spinner("L'IA vous écoute..."):
         try:
-            files = {"file": audio_file.getvalue()}
-            stt_res = requests.post("http://localhost:8000/stt", files={"file": (audio_file.name, audio_file.getvalue())})
+            files = {"file": ("recording.wav", audio_data['bytes'], "audio/wav")}
+            stt_res = requests.post("http://127.0.0.1:8000/stt", files=files)
             if stt_res.status_code == 200:
-                query = stt_res.json().get("text", "")
-                st.info(f"Transcription : {query}")
+                query = stt_res.json().get("text", "").strip()
             else:
-                st.error("Erreur lors de la transcription audio.")
+                st.error("Erreur de réception de la voix.")
         except Exception as e:
-            st.error(f"Erreur connexion STT : {e}")
+            st.error(f"Erreur connexion : {e}")
 
 if query:
     # Affichage utilisateur
@@ -132,7 +137,7 @@ if query:
     # Appel API Chat
     with st.spinner("L'IA réfléchit..."):
         try:
-            response = requests.post("http://localhost:8000/chat", json={"text": query}, timeout=45)
+            response = requests.post("http://127.0.0.1:8000/chat", json={"text": query}, timeout=45)
             if response.status_code == 200:
                 data = response.json()
                 
@@ -141,15 +146,7 @@ if query:
                 intent = data.get("intent", "N/A")
                 score = data.get("confidence", 0.0)
                 ans_text = data.get("response", "Désolé, une erreur est survenue.")
-                
-                # Détection simple de langue pour le TTS
-                def get_lang(t):
-                    if any("\u0600" <= c <= "\u06FF" for c in t): return "ar"
-                    # Simple heuristic: English keywords
-                    if any(word in t.lower() for word in ["order", "shipping", "cancel", "thank"]): return "en"
-                    return "fr"
-                
-                lang = get_lang(query)
+                lang = data.get("language", "fr")
                 
                 # Badge de type
                 badge_class = "badge-deterministic" if "deterministic" in res_type else "badge-generative"
@@ -161,16 +158,16 @@ if query:
                     {ans_text}
                 </div>
                 """
-                
                 st.markdown(full_response, unsafe_allow_html=True)
                 
-                # Vocalisation (TTS)
+                # Vocalisation (TTS) avec la bonne langue détectée par le backend
                 try:
-                    tts_res = requests.get(f"http://localhost:8000/tts?text={ans_text}&lang={lang}")
+                    tts_res = requests.get(f"http://127.0.0.1:8000/tts?text={ans_text}&lang={lang}")
                     if tts_res.status_code == 200:
                         st.audio(tts_res.content, format="audio/mp3", autoplay=True)
                 except:
-                    pass
+                    pass                
+
 
                 st.session_state.messages.append({
                     "role": "assistant", 

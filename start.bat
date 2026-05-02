@@ -1,0 +1,9 @@
+@echo off
+echo Nettoyage des anciens processus...
+taskkill /F /IM python.exe /T >nul 2>&1
+
+echo Lancement du Backend (IA)...
+start cmd /k "python main_api.py"
+
+echo Lancement du Frontend (Interface)...
+streamlit run streamlit_app.py
