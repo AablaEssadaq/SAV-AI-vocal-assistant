@@ -26,15 +26,6 @@ st.markdown("""
         color: #f8fafc;
     }
     
-    .main-card {
-        background: rgba(30, 41, 59, 0.7);
-        backdrop-filter: blur(10px);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 24px;
-        padding: 30px;
-        box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
-    }
-    
     .bot-response {
         background: linear-gradient(135deg, #10b981 0%, #059669 100%);
         color: white;
@@ -70,31 +61,36 @@ st.markdown("""
 
 # --- SIDEBAR ---
 with st.sidebar:
-    st.image("https://cdn-icons-png.flaticon.com/512/4712/4712035.png", width=100)
-    st.title("Système de Contrôle")
+    st.markdown("""
+        <div style="display: flex; justify-content: center; margin-bottom: 10px;">
+            <img src="https://cdn-icons-png.flaticon.com/512/4712/4712035.png" width="80">
+        </div>
+    """, unsafe_allow_html=True)
+    
+    st.markdown("<h1 style='text-align: center; margin-top: 0;'>Système de Contrôle</h1>", unsafe_allow_html=True)
     st.markdown("---")
-    st.info("**Statut du Pipeline** : \n\n ✅ Données (Sprint 1)\n ✅ Baseline (Sprint 2)\n ✅ BERT/RoBERTa (Sprint 4)\n ✅ Hybride/Ollama (Sprint 5)\n 🚀 Interface (Sprint 6)")
     
     st.write("### Paramètres")
-    # Confidence threshold fixé à 0.6 selon le cahier des charges
     confidence_threshold = 0.60
     st.write(f"Seuil de Confiance: **{confidence_threshold}**")
     
     if st.button("Réinitialiser la conversation"):
         st.session_state.messages = []
+        st.session_state.recorder_id = 0
         st.rerun()
 
-# --- MAIN UI ---
-st.markdown("<div class='main-card'>", unsafe_allow_html=True)
+# --- INITIALISATION ---
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "recorder_id" not in st.session_state:
+    st.session_state.recorder_id = 0
+
+# --- HEADER ---
 st.title("🎙️ Assistant Vocal SAV Intelligent")
 st.caption("Support multilingue avancé | Détection d'intentions hybride | Fallback LLM")
 
-# Initialisation du chat
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-
-# Affichage de l'historique
-for message in st.session_state.messages:
+# --- AFFICHAGE DE L'HISTORIQUE ---
+for i, message in enumerate(st.session_state.messages):
     if message["role"] == "user":
         st.markdown(f"<div class='user-query'>{message['content']}</div>", unsafe_allow_html=True)
     else:
@@ -102,82 +98,74 @@ for message in st.session_state.messages:
             st.markdown(message["content"], unsafe_allow_html=True)
             if "meta" in message:
                 st.caption(f"Intention: {message['meta']['intent']} | Confiance: {message['meta']['score']:.2f}")
+            
+            # Gestion de l'audio si besoin
+            if message.get("audio_needed") and i == len(st.session_state.messages) - 1:
+                try:
+                    tts_res = requests.get(f"http://127.0.0.1:8000/tts?text={message['plain_text']}&lang={message['lang']}")
+                    if tts_res.status_code == 200:
+                        st.audio(tts_res.content, format="audio/mp3", autoplay=True)
+                        message["audio_needed"] = False # Ne pas rejouer
+                except:
+                    pass
 
-# Zone d'entrée Vocale UNIQUE (Conformité Cahier des Charges)
-st.markdown("<div style='text-align: center; margin-top: 50px;'>", unsafe_allow_html=True)
-st.write("## 🎙️ Appuyez pour parler à l'Assistant")
-
-# Le composant de micro (Seul moyen de communication autorisé)
+# --- ZONE DE MICRO (Bas de page) ---
+st.markdown("<div style='text-align: center; margin-top: 50px; margin-bottom: 20px;'>", unsafe_allow_html=True)
+st.write("### 🎙️ Appuyez pour parler")
 audio_data = mic_recorder(
     start_prompt="Démarrer la communication vocale",
     stop_prompt="Terminer et écouter la réponse",
-    key='recorder'
+    key=f"recorder_{st.session_state.recorder_id}"
 )
 st.markdown("</div>", unsafe_allow_html=True)
 
-# Gestion de l'audio venant du MICRO DIRECT
-query = None
+# --- TRAITEMENT DES DONNÉES ---
 if audio_data:
-    with st.spinner("L'IA vous écoute..."):
+    with st.spinner("L'IA réfléchit..."):
         try:
+            # 1. STT
             files = {"file": ("recording.wav", audio_data['bytes'], "audio/wav")}
             stt_res = requests.post("http://127.0.0.1:8000/stt", files=files)
             if stt_res.status_code == 200:
                 query = stt_res.json().get("text", "").strip()
-            else:
-                st.error("Erreur de réception de la voix.")
+                if query:
+                    st.session_state.messages.append({"role": "user", "content": query})
+                    
+                    # 2. Chat API
+                    history = []
+                    for m in st.session_state.messages[:-1]: # Exclure le dernier message utilisateur qui va dans 'text'
+                        history.append({"role": m["role"], "content": m.get("plain_text", m["content"])})
+                    
+                    payload = {"text": query, "history": history[-10:]}
+                    response = requests.post("http://127.0.0.1:8000/chat", json=payload, timeout=45)
+                    
+                    if response.status_code == 200:
+                        data = response.json()
+                        ans_text = data.get("response", "")
+                        
+                        # Formatage HTML
+                        badge_class = "badge-deterministic" if "deterministic" in data.get("type", "") else "badge-generative"
+                        label = "Réponse Officielle" if "deterministic" in data.get("type", "") else "IA Générative"
+                        full_html = f"""
+                        <div class='bot-response'>
+                            <span class='status-badge {badge_class}'>{label}</span><br><br>
+                            {ans_text}
+                        </div>
+                        """
+                        
+                        st.session_state.messages.append({
+                            "role": "assistant", 
+                            "content": full_html,
+                            "plain_text": ans_text,
+                            "meta": {"intent": data.get("intent", "N/A"), "score": data.get("confidence", 0.0)},
+                            "audio_needed": True,
+                            "lang": data.get("language", "fr")
+                        })
+                        
+                        st.session_state.recorder_id += 1
+                        st.rerun() # On rerun pour que le message apparaisse AU-DESSUS du micro
         except Exception as e:
-            st.error(f"Erreur connexion : {e}")
+            st.error(f"Erreur : {e}")
 
-if query:
-    # Affichage utilisateur
-    st.markdown(f"<div class='user-query'>{query}</div>", unsafe_allow_html=True)
-    st.session_state.messages.append({"role": "user", "content": query})
-    
-    # Appel API Chat
-    with st.spinner("L'IA réfléchit..."):
-        try:
-            response = requests.post("http://127.0.0.1:8000/chat", json={"text": query}, timeout=45)
-            if response.status_code == 200:
-                data = response.json()
-                
-                # Formatage de la réponse
-                res_type = data.get("type", "unknown")
-                intent = data.get("intent", "N/A")
-                score = data.get("confidence", 0.0)
-                ans_text = data.get("response", "Désolé, une erreur est survenue.")
-                lang = data.get("language", "fr")
-                
-                # Badge de type
-                badge_class = "badge-deterministic" if "deterministic" in res_type else "badge-generative"
-                label = "Réponse Officielle" if "deterministic" in res_type else "IA Générative"
-                
-                full_response = f"""
-                <div class='bot-response'>
-                    <span class='status-badge {badge_class}'>{label}</span><br><br>
-                    {ans_text}
-                </div>
-                """
-                st.markdown(full_response, unsafe_allow_html=True)
-                
-                # Vocalisation (TTS) avec la bonne langue détectée par le backend
-                try:
-                    tts_res = requests.get(f"http://127.0.0.1:8000/tts?text={ans_text}&lang={lang}")
-                    if tts_res.status_code == 200:
-                        st.audio(tts_res.content, format="audio/mp3", autoplay=True)
-                except:
-                    pass                
-
-
-                st.session_state.messages.append({
-                    "role": "assistant", 
-                    "content": full_response,
-                    "meta": {"intent": intent, "score": score}
-                })
-                
-            else:
-                st.error(f"Erreur API: {response.status_code}")
-        except Exception as e:
-            st.error(f"Impossible de contacter le serveur backend. Vérifiez que main_api.py est lancé. ({e})")
-
-st.markdown("</div>", unsafe_allow_html=True)
+# Espacement final pour le scroll
+st.markdown("<div style='margin-bottom: 100px;'></div>", unsafe_allow_html=True)

@@ -17,6 +17,7 @@ Sprint 4/results xlm-roberta/
 
 # Datasets and large CSVs
 *.csv
+!logs.csv
 *.xlsx
 
 # Environment and temporary files
@@ -26,9 +27,12 @@ __pycache__/
 .ipynb_checkpoints/
 .DS_Store
 desktop.ini
+venv/
 
 # Build and local configs
 dist/
 build/
 .vscode/
 .idea/
+scratch/
+start.bat

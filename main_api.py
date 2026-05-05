@@ -4,11 +4,12 @@ from pydantic import BaseModel
 from hybrid_router import HybridRouter
 import uvicorn
 import os
-import whisper
 import edge_tts
 import asyncio
 import uuid
 import shutil
+import csv
+from datetime import datetime
 from dotenv import load_dotenv
 
 # Load environment variables (API Keys)
@@ -31,8 +32,27 @@ router = HybridRouter()
 TEMP_DIR = "temp_audio"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
+# Logs file path
+LOG_FILE = "logs.csv"
+
+def log_interaction(query, intent, score, res_type, lang, response):
+    """Save interaction to CSV for admin monitoring."""
+    file_exists = os.path.isfile(LOG_FILE)
+    try:
+        with open(LOG_FILE, mode='a', newline='', encoding='utf-8') as f:
+            writer = csv.writer(f)
+            if not file_exists:
+                writer.writerow(["timestamp", "query", "intent", "score", "type", "lang", "response"])
+            writer.writerow([
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                query, intent, f"{score:.4f}", res_type, lang, response
+            ])
+    except Exception as e:
+        print(f"Logging error: {e}")
+
 class ChatRequest(BaseModel):
     text: str
+    history: list = None
 
 @app.get("/")
 async def root():
@@ -49,7 +69,18 @@ async def chat(request: ChatRequest):
     
     try:
         print(f"Processing query: {request.text}")
-        result = router.process_query(request.text)
+        result = router.process_query(request.text, history=request.history)
+        
+        # Log the interaction for the Admin Dashboard
+        log_interaction(
+            query=request.text,
+            intent=result.get("intent", "unknown"),
+            score=result.get("confidence", 0.0),
+            res_type=result.get("type", "unknown"),
+            lang=result.get("language", "fr"),
+            response=result.get("response", "")
+        )
+        
         return result
     except Exception as e:
         print(f"Error in /chat: {e}")

@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 class HybridRouter:
-    def __init__(self, model_path="models/xlmr_final", encoder_path="Sprint 4/results xlm-roberta/label_encoder.pkl", responses_path="responses.json"):
+    def __init__(self, model_path="models/xlmr_final", encoder_path="models/xlmr_final/label_encoder.pkl", responses_path="responses.json"):
         print("Loading NLU Model...")
         self.tokenizer = AutoTokenizer.from_pretrained(model_path)
         self.model = AutoModelForSequenceClassification.from_pretrained(model_path)
@@ -76,19 +76,23 @@ Rules:
         intent = self.le.inverse_transform([predicted_idx.item()])[0]
         return intent, confidence.item()
 
-    def get_llm_fallback(self, query, lang="fr"):
+    def get_llm_fallback(self, query, history=None, lang="fr"):
         print(f"Handling fallback via Groq API...")
-        prompt = f"""Tu es un assistant SAV intelligent, poli et professionnel. 
-RÉPONDS IMPÉRATIVEMENT EN {lang.upper()}.
-Si la question est hors-sujet, explique poliment que tu ne traites que le support client.
-
-Client: {query}
-Assistant:"""
+        
+        # Construction des messages avec historique
+        messages = [
+            {"role": "system", "content": f"Tu es un assistant SAV intelligent, poli et professionnel. RÉPONDS IMPÉRATIVEMENT EN {lang.upper()}. Si la question est hors-sujet, explique poliment que tu ne traites que le support client."}
+        ]
+        
+        if history:
+            messages.extend(history)
+            
+        messages.append({"role": "user", "content": query})
         
         try:
             response = self.client.chat.completions.create(
                 model=self.llm_model,
-                messages=[{"role": "user", "content": prompt}],
+                messages=messages,
                 max_tokens=300
             )
             return response.choices[0].message.content
@@ -130,14 +134,14 @@ Traduction:"""
             text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
         return text
 
-    def process_query(self, text):
+    def process_query(self, text, history=None):
         # Étape 1 : Analyse de contexte et langue
         context = self.analyze_query_context(text)
         lang = context.get("language", "fr")
 
         if not context.get("is_sav", True):
             print(f"Relevance check: NO (Out of Scope) - Lang: {lang}")
-            llm_response = self.get_llm_fallback(text, lang=lang)
+            llm_response = self.get_llm_fallback(text, history=history, lang=lang)
             return {
                 "type": "generative_fallback (OOD)",
                 "intent": "out_of_scope",
@@ -158,25 +162,19 @@ Traduction:"""
             kb_info = self.responses.get(intent, "Traiter la demande du client avec professionnalisme.")
             
             # On demande au LLM de raisonner et de répondre simplement
-            prompt = f"""Tu es un assistant SAV intelligent. 
-BASE DE CONNAISSANCE POUR CETTE INTENTION ({intent}) : "{kb_info}"
-
-REQUÊTE DU CLIENT : "{text}"
-LANGUE DE RÉPONSE : {lang.upper()}
-
-CONSIGNES :
-1. Analyse la requête du client avec soin.
-2. Utilise la base de connaissance pour donner une réponse CORRECTE et SIMPLE.
-3. Ne répète pas bêtement une phrase type. Sois naturel et aide RÉELLEMENT le client.
-4. Réponds UNIQUEMENT dans la langue du client.
-5. Sois concis.
-
-Assistant:"""
+            messages = [
+                {"role": "system", "content": f"Tu es un assistant SAV intelligent. BASE DE CONNAISSANCE POUR CETTE INTENTION ({intent}) : '{kb_info}'. CONSIGNES : 1. Analyse la requête et l'historique. 2. Utilise la base de connaissance pour donner une réponse CORRECTE et SIMPLE. 3. Sois naturel et aide RÉELLEMENT le client. 4. Réponds UNIQUEMENT en {lang.upper()}. 5. Sois concis."}
+            ]
+            
+            if history:
+                messages.extend(history)
+            
+            messages.append({"role": "user", "content": text})
             
             try:
                 response = self.client.chat.completions.create(
                     model=self.llm_model,
-                    messages=[{"role": "user", "content": prompt}],
+                    messages=messages,
                     max_tokens=400
                 )
                 final_ans = response.choices[0].message.content
@@ -193,7 +191,7 @@ Assistant:"""
             }
         else:
             # Branche Fallback LLM
-            llm_response = self.get_llm_fallback(text, lang=lang)
+            llm_response = self.get_llm_fallback(text, history=history, lang=lang)
             return {
                 "type": "generative_fallback (Low Confidence)",
                 "intent": intent,
