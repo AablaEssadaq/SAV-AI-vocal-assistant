@@ -43,6 +43,12 @@ GROQ_API_KEY=votre_cle_api_ici
 DATABASE_URL=postgresql://utilisateur:motdepasse@localhost:5432/nom_de_la_base
 ```
 
+### 4. Configuration du Modèle Local NLU (⚠️ Important)
+Le dossier `models/` contenant le modèle d'intelligence artificielle entraîné (XLM-RoBERTa) n'est pas inclus sur GitHub en raison de la taille volumineuse des fichiers.
+Pour pouvoir exécuter ce projet localement, vous devez :
+1. Créer un dossier `models/xlmr_final/` à la racine du projet.
+2. Y placer les fichiers de modèle entraîné (`model.safetensors`, `config.json`,`tokenizer_config.json`, `tokenizer.json`) ainsi que le fichier d'encodage `label_encoder.pkl`.
+
 ---
 
 ## 🏃 Exécution du Projet
