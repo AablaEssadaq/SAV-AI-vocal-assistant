@@ -37,9 +37,10 @@ pip install -r requirements.txt
 ```
 
 ### 3. Variables d'environnement
-Créez un fichier `.env` à la racine du projet et ajoutez votre clé API :
+Créez un fichier `.env` à la racine du projet et ajoutez votre clé API ainsi que vos identifiants de base de données PostgreSQL :
 ```env
 GROQ_API_KEY=votre_cle_api_ici
+DATABASE_URL=postgresql://utilisateur:motdepasse@localhost:5432/nom_de_la_base
 ```
 
 ---
@@ -79,6 +80,6 @@ python -m pytest
 - `streamlit_app.py` : Interface utilisateur vocale.
 - `admin_dashboard.py` : Outil de monitoring des performances.
 - `hybrid_router.py` : Logique de décision (XLM-R vs LLM).
+- `database.py` : Configuration de la base de données PostgreSQL et modèles SQLAlchemy.
 - `models/` : Dossier contenant le modèle NLP XLM-Roberta entraîné et le label encoder.
 - `tests/` : Suite de tests automatisés.
-- `logs.csv` : Historique des interactions pour le dashboard.

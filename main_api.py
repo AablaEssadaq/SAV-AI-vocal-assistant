@@ -1,16 +1,20 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Depends
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 from hybrid_router import HybridRouter
+from database import engine, Base, InteractionLog, get_db
 import uvicorn
 import os
 import edge_tts
 import asyncio
 import uuid
 import shutil
-import csv
 from datetime import datetime
 from dotenv import load_dotenv
+
+# Create tables in PostgreSQL
+Base.metadata.create_all(bind=engine)
 
 # Load environment variables (API Keys)
 load_dotenv()
@@ -32,21 +36,20 @@ router = HybridRouter()
 TEMP_DIR = "temp_audio"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
-# Logs file path
-LOG_FILE = "logs.csv"
-
-def log_interaction(query, intent, score, res_type, lang, response):
-    """Save interaction to CSV for admin monitoring."""
-    file_exists = os.path.isfile(LOG_FILE)
+def log_interaction(db: Session, query: str, intent: str, score: float, res_type: str, lang: str, response: str):
+    """Save interaction to PostgreSQL for admin monitoring."""
     try:
-        with open(LOG_FILE, mode='a', newline='', encoding='utf-8') as f:
-            writer = csv.writer(f)
-            if not file_exists:
-                writer.writerow(["timestamp", "query", "intent", "score", "type", "lang", "response"])
-            writer.writerow([
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                query, intent, f"{score:.4f}", res_type, lang, response
-            ])
+        db_log = InteractionLog(
+            timestamp=datetime.now(),
+            query=query,
+            intent=intent,
+            score=score,
+            res_type=res_type,
+            lang=lang,
+            response=response
+        )
+        db.add(db_log)
+        db.commit()
     except Exception as e:
         print(f"Logging error: {e}")
 
@@ -59,7 +62,7 @@ async def root():
     return {"status": "online", "message": "API Assistant Vocal SAV opérationnelle"}
 
 @app.post("/chat")
-async def chat(request: ChatRequest):
+async def chat(request: ChatRequest, db: Session = Depends(get_db)):
     """
     Endpoint principal pour traiter une requête texte.
     Retourne l'intention détectée, le score de confiance et la réponse (déterministe ou générative).
@@ -73,6 +76,7 @@ async def chat(request: ChatRequest):
         
         # Log the interaction for the Admin Dashboard
         log_interaction(
+            db=db,
             query=request.text,
             intent=result.get("intent", "unknown"),
             score=result.get("confidence", 0.0),

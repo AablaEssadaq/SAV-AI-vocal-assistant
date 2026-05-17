@@ -57,13 +57,23 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- DATA LOADING ---
-LOG_FILE = "logs.csv"
+from database import engine
+from sqlalchemy import inspect
 
 def load_data():
-    if os.path.exists(LOG_FILE):
-        df = pd.read_csv(LOG_FILE)
-        df['timestamp'] = pd.to_datetime(df['timestamp'])
-        return df
+    try:
+        inspector = inspect(engine)
+        if "interactions" in inspector.get_table_names():
+            df = pd.read_sql_table("interactions", engine)
+            if not df.empty:
+                df['timestamp'] = pd.to_datetime(df['timestamp'])
+                # Le code utilise la colonne 'type', on s'assure de la renommer si elle s'appelle res_type dans la BDD
+                if 'res_type' in df.columns:
+                    df = df.rename(columns={'res_type': 'type'})
+                return df
+    except Exception as e:
+        st.error(f"Erreur de connexion à la base de données : {e}")
+        
     return pd.DataFrame(columns=["timestamp", "query", "intent", "score", "type", "lang", "response"])
 
 df = load_data()
@@ -198,6 +208,6 @@ with st.sidebar:
     
     st.markdown("<br><br>", unsafe_allow_html=True)
     st.info("""
-    **Note :** Le dashboard analyse les logs stockés dans `logs.csv`. 
+    **Note :** Le dashboard analyse les logs stockés en temps réel dans la base de données PostgreSQL. 
     Les données sont rafraîchies à chaque action sur l'interface.
     """)
