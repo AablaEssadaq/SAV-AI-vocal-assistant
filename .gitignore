@@ -10,10 +10,6 @@
 
 # Directories containing models
 models/
-Sprint3/best_model_ar/
-Sprint3/best_model_en/
-Sprint3/best_model_fr/
-Sprint 4/results xlm-roberta/
 
 # Datasets and large CSVs
 *.csv

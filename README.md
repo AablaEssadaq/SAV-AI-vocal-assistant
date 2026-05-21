@@ -20,8 +20,8 @@ Ce projet est un assistant vocal intelligent conçu pour automatiser le support 
 ### 2. Installation du projet
 ```bash
 # Cloner le projet (si ce n'est pas déjà fait)
-git clone https://github.com/Rayan-web790/AI-assistant-Project-
-cd AI-assistant-Project-
+git clone https://github.com/AablaEssadaq/SAV-AI-vocal-assistant.git
+cd SAV-AI-vocal-assistant
 
 # Créer un environnement virtuel
 python -m venv venv
