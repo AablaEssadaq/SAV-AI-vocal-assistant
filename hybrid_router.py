@@ -7,12 +7,13 @@ import re
 from openai import OpenAI
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 from dotenv import load_dotenv
+from huggingface_hub import hf_hub_download
 
 # Load env variables at the top level
 load_dotenv()
 
 class HybridRouter:
-    def __init__(self, model_path="models/xlmr_final", encoder_path="models/xlmr_final/label_encoder.pkl", responses_path="responses.json"):
+    def __init__(self, model_path="aablaess/SAV-xlm-Roberta", encoder_path="aablaess/SAV-xlm-Roberta", responses_path="responses.json"):
         print("Loading NLU Model...")
         self.tokenizer = AutoTokenizer.from_pretrained(model_path)
         self.model = AutoModelForSequenceClassification.from_pretrained(model_path)
@@ -20,7 +21,14 @@ class HybridRouter:
         self.model.to(self.device).eval()
 
         print("Loading Label Encoder...")
-        with open(encoder_path, 'rb') as f:
+        # Si encoder_path est un identifiant de dépôt Hugging Face (contient '/') et n'est pas un chemin local existant
+        if "/" in encoder_path and not os.path.exists(encoder_path):
+            print(f"Downloading label_encoder.pkl from Hugging Face repo {encoder_path}...")
+            resolved_encoder_path = hf_hub_download(repo_id=encoder_path, filename="label_encoder.pkl")
+        else:
+            resolved_encoder_path = encoder_path
+
+        with open(resolved_encoder_path, 'rb') as f:
             self.le = pickle.load(f)
         
         print("Loading Predefined Responses...")

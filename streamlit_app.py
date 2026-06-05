@@ -2,7 +2,12 @@ import streamlit as st
 import requests
 import json
 import time
+import os
 from streamlit_mic_recorder import mic_recorder
+
+# --- CONFIGURATION DE L'API BACKEND ---
+# Utilise la variable d'environnement BACKEND_URL si définie, sinon celle du Space HF
+BACKEND_URL = os.getenv("BACKEND_URL", "https://aablaess-sav-ai-backend.hf.space").rstrip("/")
 
 # --- CONFIGURATION DE LA PAGE ---
 st.set_page_config(
@@ -102,7 +107,7 @@ for i, message in enumerate(st.session_state.messages):
             # Gestion de l'audio si besoin
             if message.get("audio_needed") and i == len(st.session_state.messages) - 1:
                 try:
-                    tts_res = requests.get(f"http://127.0.0.1:8000/tts?text={message['plain_text']}&lang={message['lang']}")
+                    tts_res = requests.get(f"{BACKEND_URL}/tts?text={message['plain_text']}&lang={message['lang']}")
                     if tts_res.status_code == 200:
                         st.audio(tts_res.content, format="audio/mp3", autoplay=True)
                         message["audio_needed"] = False # Ne pas rejouer
@@ -125,7 +130,7 @@ if audio_data:
         try:
             # 1. STT
             files = {"file": ("recording.wav", audio_data['bytes'], "audio/wav")}
-            stt_res = requests.post("http://127.0.0.1:8000/stt", files=files)
+            stt_res = requests.post(f"{BACKEND_URL}/stt", files=files)
             if stt_res.status_code == 200:
                 query = stt_res.json().get("text", "").strip()
                 if query:
@@ -137,7 +142,7 @@ if audio_data:
                         history.append({"role": m["role"], "content": m.get("plain_text", m["content"])})
                     
                     payload = {"text": query, "history": history[-10:]}
-                    response = requests.post("http://127.0.0.1:8000/chat", json=payload, timeout=45)
+                    response = requests.post(f"{BACKEND_URL}/chat", json=payload, timeout=45)
                     
                     if response.status_code == 200:
                         data = response.json()

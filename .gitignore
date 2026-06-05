@@ -24,6 +24,7 @@ __pycache__/
 .DS_Store
 desktop.ini
 venv/
+deployment_guide.md
 
 # Build and local configs
 dist/
